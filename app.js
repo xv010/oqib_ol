@@ -1,80 +1,82 @@
-const STORAGE_KEY = 'rul-driving-school-v1';
 const CATEGORY_HOURS = { B: 56, C: 72 };
 const PASSING_GRADE = 4;
-const BUILT_IN_ACCOUNTS = [
-  { id: 'rul-default-admin', name: 'Administrator 1', email: 'admin@rul.uz', password: 'Admin123!', role: 'admin', category: '', group: '' },
-  { id: 'rul-default-admin-2', name: 'Administrator 2', email: 'admin2@rul.uz', password: 'Admin234!', role: 'admin', category: '', group: '' },
-  { id: 'rul-default-admin-3', name: 'Administrator 3', email: 'admin3@rul.uz', password: 'Admin345!', role: 'admin', category: '', group: '' },
-  { id: 'rul-default-instructor', name: 'Instruktor 1', email: 'instruktor@rul.uz', password: 'Instruktor123!', role: 'instructor', category: '', group: '' },
-  { id: 'rul-default-instructor-2', name: 'Instruktor 2', email: 'instruktor2@rul.uz', password: 'Instruktor234!', role: 'instructor', category: '', group: '' },
-  { id: 'rul-default-instructor-3', name: 'Instruktor 3', email: 'instruktor3@rul.uz', password: 'Instruktor345!', role: 'instructor', category: '', group: '' },
-  { id: 'rul-default-instructor-4', name: 'Instruktor 4', email: 'instruktor4@rul.uz', password: 'Instruktor456!', role: 'instructor', category: '', group: '' },
-  { id: 'rul-default-instructor-5', name: 'Instruktor 5', email: 'instruktor5@rul.uz', password: 'Instruktor567!', role: 'instructor', category: '', group: '' }
-];
 const app = document.querySelector('#app');
 const toast = document.querySelector('#toast');
 
-let db = loadDatabase();
+let db = emptyDatabase();
 let activeView = 'overview';
 let selectedSlot = '';
 let selectedInstructorId = '';
 let instructorSearchQuery = '';
 let toastTimer;
+let authSystemError = '';
 
 function emptyDatabase() {
-  return { users: [], cars: [], availability: [], lessons: [], maintenance: [], builtInAccountsSeeded: false };
+  return { currentUser: null, users: [], cars: [], availability: [], lessons: [], maintenance: [] };
 }
 
-function loadDatabase() {
+async function apiRequest(action, options = {}) {
+  const response = await fetch(`/api?action=${encodeURIComponent(action)}`, {
+    credentials: 'same-origin',
+    ...options,
+    headers: {
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...options.headers
+    }
+  });
+  let payload = {};
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      const initial = emptyDatabase();
-      initial.users = BUILT_IN_ACCOUNTS.map(user => ({ ...user }));
-      initial.builtInAccountsSeeded = true;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
-      return initial;
-    }
-    const saved = JSON.parse(raw);
-    const database = {
-      ...emptyDatabase(),
-      ...saved,
-      users: Array.isArray(saved.users) ? saved.users : [],
-      cars: Array.isArray(saved.cars) ? saved.cars : [],
-      availability: Array.isArray(saved.availability) ? saved.availability : [],
-      lessons: Array.isArray(saved.lessons) ? saved.lessons : [],
-      maintenance: Array.isArray(saved.maintenance) ? saved.maintenance : []
-    };
-    if (!database.builtInAccountsSeeded) {
-      BUILT_IN_ACCOUNTS.forEach(account => {
-        if (!database.users.some(user => String(user.email || '').toLowerCase() === account.email)) {
-          database.users.push({ ...account });
-        }
-      });
-      database.builtInAccountsSeeded = true;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(database));
-    }
-    return database;
+    payload = await response.json();
   } catch (error) {
-    console.error('LocalStorage ma’lumotlarini o‘qib bo‘lmadi:', error);
-    return emptyDatabase();
+    throw new Error('Serverdan noto‘g‘ri javob olindi.');
   }
+  if (!response.ok) {
+    const requestError = new Error(payload.error || 'So‘rov bajarilmadi.');
+    requestError.status = response.status;
+    throw requestError;
+  }
+  return payload;
 }
 
-function saveDatabase() {
+async function loadDatabase() {
+  const payload = await apiRequest('bootstrap');
+  return payload.database;
+}
+
+async function saveDatabase() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    const payload = await apiRequest('commit', {
+      method: 'POST',
+      body: JSON.stringify({ database: db })
+    });
+    db = payload.database;
+    return true;
   } catch (error) {
-    console.error('LocalStorage ma’lumotlarini saqlab bo‘lmadi:', error);
-    notify('Ma’lumotni saqlashda xatolik. Brauzer xotirasi to‘lmaganini tekshiring.');
+    console.error('Neon ma’lumotlarini saqlashda xatolik:', error.message);
+    if (error.status === 401) {
+      db = emptyDatabase();
+      renderAuth('login');
+    } else {
+      try {
+        db = await loadDatabase();
+        if (currentUser()) renderDashboard(currentUser());
+      } catch (refreshError) {
+        console.error('Serverdagi ma’lumotlarni qayta yuklab bo‘lmadi:', refreshError.message);
+      }
+    }
+    notify(error.message || 'Neon bazasiga saqlashda xatolik yuz berdi.');
     return false;
   }
-  return true;
+}
+
+async function persistAndRender(message = '') {
+  if (!await saveDatabase()) return;
+  if (currentUser()) renderDashboard(currentUser());
+  if (message) notify(message);
 }
 
 function currentUser() {
-  const id = sessionStorage.getItem('rul-current-user');
-  return db.users.find(user => user.id === id) || null;
+  return db.currentUser || null;
 }
 
 function id() {
@@ -135,19 +137,6 @@ function selectedStudents() {
 
 function lessonTime(lesson) {
   return new Date(lesson.start);
-}
-
-function settlePastLessons() {
-  let changed = false;
-  const now = new Date();
-  db.lessons.forEach(lesson => {
-    if (lesson.status === 'booked' && lessonTime(lesson) <= now) {
-      lesson.status = 'completed';
-      lesson.autoCompleted = true;
-      changed = true;
-    }
-  });
-  if (changed) saveDatabase();
 }
 
 function hoursForStudent(studentId, status) {
@@ -216,7 +205,6 @@ function carsForSlot(instructorId, dayIndex, time, start, end) {
 }
 
 function render() {
-  settlePastLessons();
   const user = currentUser();
   if (!user) {
     renderAuth('login');
@@ -230,7 +218,7 @@ function renderAuth(mode) {
   app.innerHTML = `
     <div class="auth-layout">
       <section class="auth-side">
-        <div class="brand"><span class="brand-mark">O</span> O‘qib ol</div>
+        <div class="brand"><span class="brand-mark">O</span> O‘qib ol mol</div>
         <div class="auth-copy">
           <h1>Yo‘lingiz<br>shu yerdan.</h1>
           <p>Amaliy haydash darslarini rejalashtiring, natijalarni kuzating va imtihonga ishonch bilan tayyorlaning.</p>
@@ -241,43 +229,41 @@ function renderAuth(mode) {
         <form class="auth-card" id="auth-form">
           <h2>${signup ? 'Hisob yarating' : 'Xush kelibsiz'}</h2>
           <p class="auth-subtitle">${signup ? 'Boshlash uchun ma’lumotlaringizni kiriting.' : 'Hisobingizga kirish uchun ma’lumotlarni kiriting.'}</p>
+          ${authSystemError ? `<div class="notice">${escapeHtml(authSystemError)}</div>` : ''}
           <div class="form-grid">
             ${signup ? `
               <div class="field full"><label for="name">Ism va familiya</label><input id="name" name="name" autocomplete="name" required minlength="2" placeholder="Masalan, Ali Valiyev"></div>
             ` : ''}
             <div class="field full"><label for="email">Elektron pochta</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="siz@example.com"></div>
-            <div class="field full"><label for="password">Parol</label><input id="password" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="6" placeholder="Kamida 6 ta belgi"></div>
+            <div class="field full"><label for="password">Parol</label><input id="password" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="8" placeholder="Kamida 8 ta belgi"></div>
           </div>
           <div class="form-actions"><button class="button" type="submit">${signup ? 'Ro‘yxatdan o‘tish' : 'Kirish'} <span aria-hidden="true">→</span></button></div>
           <p class="auth-switch">${signup ? 'Hisobingiz bormi?' : 'Hali hisobingiz yo‘qmi?'} <button class="text-button" type="button" data-auth-switch="${signup ? 'login' : 'signup'}">${signup ? 'Kirish' : 'Hisob yaratish'}</button></p>
-          <p class="form-note">Ma’lumotlar faqat ushbu brauzer xotirasida saqlanadi.</p>
+          <p class="form-note">Hisob va dars ma’lumotlari xavfsiz Neon bazasida saqlanadi.</p>
         </form>
       </section>
     </div>`;
-  document.querySelector('#auth-form').addEventListener('submit', event => {
+  document.querySelector('#auth-form').addEventListener('submit', async event => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const email = String(data.get('email')).trim().toLowerCase();
     const password = String(data.get('password'));
-    if (signup) {
-      if (db.users.some(user => user.email === email)) return notify('Bu elektron pochta bilan hisob mavjud.');
-      const user = {
-        id: id(), name: String(data.get('name')).trim(), email, password,
-        role: 'student', category: '', group: ''
-      };
-      db.users.push(user);
-      if (!saveDatabase()) return;
-      sessionStorage.setItem('rul-current-user', user.id);
+    const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    try {
+      await apiRequest(signup ? 'signup' : 'login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, name: String(data.get('name') || '').trim() })
+      });
+      db = await loadDatabase();
       activeView = 'overview';
       render();
-      notify('Hisobingiz yaratildi. Xush kelibsiz!');
-      return;
+      if (signup) notify('Hisobingiz yaratildi. Xush kelibsiz!');
+      authSystemError = '';
+    } catch (error) {
+      notify(error.message || 'Kirishda xatolik yuz berdi.');
+      submitButton.disabled = false;
     }
-    const user = db.users.find(item => item.email === email && item.password === password);
-    if (!user) return notify('Elektron pochta yoki parol noto‘g‘ri.');
-    sessionStorage.setItem('rul-current-user', user.id);
-    activeView = 'overview';
-    render();
   });
   document.querySelector('[data-auth-switch]').addEventListener('click', event => renderAuth(event.currentTarget.dataset.authSwitch));
 }
@@ -322,10 +308,15 @@ function renderDashboard(user) {
     selectedSlot = '';
     renderDashboard(currentUser());
   }));
-  document.querySelector('[data-logout]').addEventListener('click', () => {
-    sessionStorage.removeItem('rul-current-user');
-    activeView = 'overview';
-    render();
+  document.querySelector('[data-logout]').addEventListener('click', async () => {
+    try {
+      await apiRequest('logout', { method: 'POST', body: JSON.stringify({}) });
+      db = emptyDatabase();
+      activeView = 'overview';
+      render();
+    } catch (error) {
+      notify(error.message || 'Tizimdan chiqishda xatolik yuz berdi.');
+    }
   });
   document.querySelector('[data-menu]').addEventListener('click', () => document.querySelector('#sidebar').classList.toggle('open'));
   bindViewEvents(user);
@@ -636,7 +627,7 @@ function renderAdminStudents() {
           <div class="field"><label>Email</label><input name="email" type="email" required value="${escapeHtml(student.email)}"></div>
           <div class="field"><label>Toifa</label><select name="category"><option value="">Tanlang</option><option value="B" ${student.category === 'B' ? 'selected' : ''}>B</option><option value="C" ${student.category === 'C' ? 'selected' : ''}>C</option></select></div>
           <div class="field"><label>Guruh</label><input name="group" value="${escapeHtml(student.group || '')}" placeholder="Masalan, B-24"></div>
-          <div class="field full"><label>Yangi parol <span class="muted">(o‘zgartirmaslik uchun bo‘sh qoldiring)</span></label><input name="password" type="password" minlength="6"></div>
+          <div class="field full"><label>Yangi parol <span class="muted">(o‘zgartirmaslik uchun bo‘sh qoldiring)</span></label><input name="password" type="password" minlength="8"></div>
         </div><div class="form-actions"><button class="button small-button">O‘quvchini saqlash</button></div></form>
       </article>`;
     }).join('')}</div>` : `<div class="empty">O‘quvchi hisoblari hali yo‘q. Yangi foydalanuvchi ro‘yxatdan o‘tgach shu yerda ko‘rinadi.</div>`}
@@ -659,7 +650,7 @@ function renderAdminInstructors() {
         <form class="instructor-edit" data-instructor="${selected.id}"><div class="form-grid">
           <div class="field"><label>Ism familiya</label><input name="name" required value="${escapeHtml(selected.name)}"></div>
           <div class="field"><label>Email</label><input name="email" type="email" required value="${escapeHtml(selected.email)}"></div>
-          <div class="field full"><label>Yangi parol <span class="muted">(o‘zgartirmaslik uchun bo‘sh qoldiring)</span></label><input name="password" type="password" minlength="6"></div>
+          <div class="field full"><label>Yangi parol <span class="muted">(o‘zgartirmaslik uchun bo‘sh qoldiring)</span></label><input name="password" type="password" minlength="8"></div>
         </div><div class="form-actions"><button class="button small-button">Saqlash</button><button class="button danger small-button" type="button" data-delete-instructor="${selected.id}">O‘chirish</button></div></form>`
         : `<div class="empty">Chap tomondagi qidiruvdan instruktorni tanlab, profilini tahrirlang.</div>`}
     </section>
@@ -668,7 +659,7 @@ function renderAdminInstructors() {
     <form id="instructor-form"><div class="form-grid">
       <div class="field"><label>Ism familiya</label><input name="name" required></div>
       <div class="field"><label>Email</label><input name="email" type="email" required></div>
-      <div class="field"><label>Vaqtinchalik parol</label><input name="password" type="password" required minlength="6"></div>
+      <div class="field"><label>Vaqtinchalik parol</label><input name="password" type="password" required minlength="8"></div>
     </div><div class="form-actions"><button class="button">Instruktor yaratish</button></div></form>
   </section>`;
 }
@@ -822,11 +813,11 @@ function bindViewEvents(user) {
     const overlaps = db.availability.some(item => item.instructorId === user.id && Number(item.day) === day && from < item.to && to > item.from);
     if (overlaps) return notify('Bu vaqt oralig‘i mavjud jadval bilan ustma-ust tushadi.');
     db.availability.push({ id: id(), instructorId: user.id, day, from, to, carId: String(data.get('carId')) });
-    if (saveDatabase()) { renderDashboard(user); notify('Haftalik jadvalga vaqt qo‘shildi.'); }
+    persistAndRender('Haftalik jadvalga vaqt qo‘shildi.');
   });
   document.querySelectorAll('[data-delete-availability]').forEach(button => button.addEventListener('click', () => {
     db.availability = db.availability.filter(item => item.id !== button.dataset.deleteAvailability);
-    if (saveDatabase()) renderDashboard(user);
+    persistAndRender();
   }));
   document.querySelectorAll('[data-record]').forEach(form => form.addEventListener('submit', event => {
     event.preventDefault();
@@ -844,7 +835,7 @@ function bindViewEvents(user) {
       if (prior) prior.retryResult = String(data.get('retryResult')).trim();
     }
     if (lesson.status === 'booked' && new Date(lesson.start) <= new Date()) lesson.status = 'completed';
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Mashg‘ulot natijasi saqlandi.'); }
+    persistAndRender('Mashg‘ulot natijasi saqlandi.');
   }));
   document.querySelectorAll('.student-edit').forEach(form => form.addEventListener('submit', event => {
     event.preventDefault();
@@ -858,7 +849,7 @@ function bindViewEvents(user) {
     student.category = String(data.get('category') || '');
     student.group = String(data.get('group') || '').trim();
     if (data.get('password')) student.password = String(data.get('password'));
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('O‘quvchi ma’lumotlari yangilandi.'); }
+    persistAndRender('O‘quvchi ma’lumotlari yangilandi.');
   }));
   document.querySelector('#instructor-form')?.addEventListener('submit', event => {
     event.preventDefault();
@@ -871,7 +862,7 @@ function bindViewEvents(user) {
     };
     db.users.push(instructor);
     selectedInstructorId = instructor.id;
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Instruktor hisobi yaratildi.'); }
+    persistAndRender('Instruktor hisobi yaratildi.');
   });
   document.querySelectorAll('.instructor-edit').forEach(form => form.addEventListener('submit', event => {
     event.preventDefault();
@@ -883,7 +874,7 @@ function bindViewEvents(user) {
     instructor.name = String(data.get('name')).trim();
     instructor.email = email;
     if (data.get('password')) instructor.password = String(data.get('password'));
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Instruktor ma’lumotlari yangilandi.'); }
+    persistAndRender('Instruktor ma’lumotlari yangilandi.');
   }));
   document.querySelectorAll('[data-delete-instructor]').forEach(button => button.addEventListener('click', () => {
     const instructorId = button.dataset.deleteInstructor;
@@ -893,7 +884,7 @@ function bindViewEvents(user) {
     db.users = db.users.filter(item => item.id !== instructorId);
     db.availability = db.availability.filter(item => item.instructorId !== instructorId);
     selectedInstructorId = '';
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Instruktor hisobi o‘chirildi.'); }
+    persistAndRender('Instruktor hisobi o‘chirildi.');
   }));
   document.querySelector('#car-form')?.addEventListener('submit', event => {
     event.preventDefault();
@@ -901,7 +892,7 @@ function bindViewEvents(user) {
     const plate = String(data.get('plate')).trim().toUpperCase();
     if (db.cars.some(car => car.plate.toUpperCase() === plate)) return notify('Bu davlat raqami ro‘yxatda bor.');
     db.cars.push({ id: id(), name: String(data.get('name')).trim(), plate, instructorId: String(data.get('instructorId') || '') });
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Avtomobil ro‘yxatga qo‘shildi.'); }
+    persistAndRender('Avtomobil ro‘yxatga qo‘shildi.');
   });
   document.querySelectorAll('[data-delete-car]').forEach(button => button.addEventListener('click', () => {
     const carId = button.dataset.deleteCar;
@@ -909,7 +900,7 @@ function bindViewEvents(user) {
     db.cars = db.cars.filter(car => car.id !== carId);
     db.availability = db.availability.filter(item => item.carId !== carId);
     db.maintenance = db.maintenance.filter(item => item.carId !== carId);
-    if (saveDatabase()) renderDashboard(currentUser());
+    persistAndRender();
   }));
   document.querySelector('#maintenance-form')?.addEventListener('submit', event => {
     event.preventDefault();
@@ -920,11 +911,11 @@ function bindViewEvents(user) {
     const carId = String(data.get('carId'));
     if (db.maintenance.some(item => item.carId === carId && isOverlap(start, end, item.start, item.end))) return notify('Bu avtomobil uchun shu vaqt oralig‘ida ko‘rik allaqachon belgilangan.');
     db.maintenance.push({ id: id(), carId, start, end, note: String(data.get('note') || '').trim() });
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Texnik ko‘rik vaqti belgilandi. To‘qnashuvlar ro‘yxatda ko‘rsatiladi.'); }
+    persistAndRender('Texnik ko‘rik vaqti belgilandi. To‘qnashuvlar ro‘yxatda ko‘rsatiladi.');
   });
   document.querySelectorAll('[data-delete-maintenance]').forEach(button => button.addEventListener('click', () => {
     db.maintenance = db.maintenance.filter(item => item.id !== button.dataset.deleteMaintenance);
-    if (saveDatabase()) renderDashboard(currentUser());
+    persistAndRender();
   }));
   document.querySelectorAll('[data-apply-reassign]').forEach(button => button.addEventListener('click', () => {
     const select = document.querySelector(`[data-reassign="${button.dataset.applyReassign}"]`);
@@ -935,7 +926,7 @@ function bindViewEvents(user) {
     const car = db.cars.find(item => item.id === select.value);
     if (!car || car.instructorId !== lesson.instructorId || availableCars(lesson.instructorId, start, end, lesson.id).every(item => item.id !== car.id)) return notify('Tanlangan avtomobil bu vaqtda bo‘sh emas.');
     lesson.carId = car.id;
-    if (saveDatabase()) { renderDashboard(currentUser()); notify('Mashg‘ulot boshqa avtomobilga biriktirildi.'); }
+    persistAndRender('Mashg‘ulot boshqa avtomobilga biriktirildi.');
   }));
 }
 
@@ -947,7 +938,7 @@ function cancelLesson(lessonId) {
   }
   lesson.status = 'cancelled';
   lesson.cancelledAt = new Date().toISOString();
-  if (saveDatabase()) { renderDashboard(currentUser()); notify('Mashg‘ulot bekor qilindi.'); }
+  persistAndRender('Mashg‘ulot bekor qilindi.');
 }
 
 function bookSelectedSlot(user) {
@@ -967,7 +958,25 @@ function bookSelectedSlot(user) {
     return notify('Bu vaqt boshqa o‘quvchi band qildi. Yangilangan bo‘sh vaqtni tanlang.');
   }
   db.lessons.push({ id: id(), studentId: user.id, instructorId, carId: cars[0].id, start: start.toISOString(), duration: 1, status: 'booked', practice: '', grade: '', comment: '', retryTask: '', retryResult: '', createdAt: new Date().toISOString() });
-  if (saveDatabase()) { activeView = 'overview'; selectedSlot = ''; renderDashboard(user); notify('Mashg‘ulot muvaffaqiyatli band qilindi.'); }
+  activeView = 'overview';
+  selectedSlot = '';
+  persistAndRender('Mashg‘ulot muvaffaqiyatli band qilindi.');
 }
 
-render();
+async function initialize() {
+  try {
+    db = await loadDatabase();
+    authSystemError = '';
+    render();
+  } catch (error) {
+    db = emptyDatabase();
+    renderAuth('login');
+    if (error.status !== 401) {
+      authSystemError = error.message || 'Neon API bilan ulanib bo‘lmadi.';
+      renderAuth('login');
+      console.error('Ilova ishga tushmadi:', error.message);
+    }
+  }
+}
+
+initialize();
