@@ -1,32 +1,33 @@
 # O‘qib ol mol
 
-Avtomaktab boshqaruvi: statik HTML/CSS/JS interfeys, Vercel serverless API va Neon PostgreSQL.
+Avtomaktab boshqaruvi uchun faqat HTML, CSS va brauzer JavaScript’idan iborat statik ilova. Node.js, npm paketlari, API yoki ma’lumotlar bazasi talab qilinmaydi.
 
-## Sozlash
+## Ishga tushirish
 
-1. Neon’da PostgreSQL ulanish satrini oling va avval oshkor bo‘lgan PostgreSQL hamda S3 credential’larini almashtiring.
-2. Mavjud `.env` faylingizga `.env.example` dagi yangi o‘zgaruvchilarni qo‘shing; mavjud S3 sozlamalarini saqlang. Quyidagilarni kiriting:
-   - `DATABASE_URL` — Neon PostgreSQL ulanish satri (`postgresql://...`).
-   - `.env.example` dagi har bir `SEED_*_PASSWORD` qiymati — tegishli hisob uchun alohida, kamida 12 belgili kuchli parol.
-3. Vercel loyihasining **Settings → Environment Variables** bo‘limiga `DATABASE_URL` va barcha `SEED_*_PASSWORD` qiymatlarini Production, Preview va Development muhitlari uchun kiriting.
-4. `npm install` bajaring va loyihani Vercel’ga deploy qiling. API birinchi so‘rovda jadvallarni yaratadi va standart hisoblarni qo‘shadi.
+`index.html` faylini brauzerda oching yoki loyihani statik hostingga joylashtiring. Birinchi ochilganda ilova 3 ta administrator, 5 ta instruktor, 3 ta o‘quvchi, avtomobillar va dushanba–juma kunlari uchun jadval yaratadi.
 
-AWS S3 uchun `AWS_ACCESS_KEY_ID` va `AWS_SECRET_ACCESS_KEY` qiymatlari PostgreSQL ulanish satri emas; ularni `DATABASE_URL` sifatida ishlatmang.
+## Demo hisoblari
 
-## Standart xodim hisoblari
+Login sifatida email manzilidan foydalaning. Parollar registrga sezgir.
 
-Har bir xodim o‘ziga mos `SEED_*_PASSWORD` qiymatidan foydalanadi.
+| Rol | Login | Parol |
+|---|---|---|
+| Administrator | `admin@rul.uz` | `Admin123!` |
+| Administrator | `admin2@rul.uz` | `Admin123!` |
+| Administrator | `admin3@rul.uz` | `Admin123!` |
+| Instruktor | `instruktor@rul.uz` | `Instr123!` |
+| Instruktor | `instruktor2@rul.uz` | `Instr123!` |
+| Instruktor | `instruktor3@rul.uz` | `Instr123!` |
+| Instruktor | `instruktor4@rul.uz` | `Instr123!` |
+| Instruktor | `instruktor5@rul.uz` | `Instr123!` |
+| O‘quvchi | `oquvchi@rul.uz` | `Oquvchi123!` |
+| O‘quvchi | `oquvchi2@rul.uz` | `Oquvchi123!` |
+| O‘quvchi | `oquvchi3@rul.uz` | `Oquvchi123!` |
 
-**Administratorlar**
-- `admin@rul.uz`
-- `admin2@rul.uz`
-- `admin3@rul.uz`
+Yangi ro‘yxatdan o‘tgan hisoblar o‘quvchi sifatida yaratiladi. Boshlang‘ich hisoblar mavjud bo‘lgan brauzerda qayta ochilganda ilova ularni saqlab qoladi.
 
-**Instruktorlar**
-- `instruktor@rul.uz`
-- `instruktor2@rul.uz`
-- `instruktor3@rul.uz`
-- `instruktor4@rul.uz`
-- `instruktor5@rul.uz`
+## Ma’lumotlar va xavfsizlik
 
-Ushbu hisoblar faqat ma’lumotlar bazasi birinchi marta tayyorlanayotganda yaratiladi. Muhit o‘zgaruvchilarini keyin o‘zgartirish mavjud hisob parolini o‘zgartirmaydi.
+Ma’lumotlar shu brauzerning `localStorage`’ida saqlanadi; qurilmalar o‘rtasida sinxronlanmaydi. Brauzer ma’lumotlarini tozalash ularni o‘chiradi. Parollar brauzerda PBKDF2 hash ko‘rinishida saqlanadi, lekin bu haqiqiy server autentifikatsiyasi emas.
+
+Yuqoridagi demo login va parollar ilovada hamma uchun ochiq. Ularni faqat namoyish va sinov uchun ishlating; haqiqiy shaxsiy ma’lumotlar yoki production tizim uchun ishlatmang.

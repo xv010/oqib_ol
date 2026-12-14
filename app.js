@@ -1,5 +1,7 @@
 const CATEGORY_HOURS = { B: 56, C: 72 };
 const PASSING_GRADE = 4;
+const STORAGE_KEY = 'oqib-ol-static-v1';
+const PASSWORD_ITERATIONS = 120000;
 const app = document.querySelector('#app');
 const toast = document.querySelector('#toast');
 
@@ -15,56 +17,102 @@ function emptyDatabase() {
   return { currentUser: null, users: [], cars: [], availability: [], lessons: [], maintenance: [] };
 }
 
-async function apiRequest(action, options = {}) {
-  const response = await fetch(`/api?action=${encodeURIComponent(action)}`, {
-    credentials: 'same-origin',
-    ...options,
-    headers: {
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...options.headers
-    }
-  });
-  let payload = {};
-  try {
-    payload = await response.json();
-  } catch (error) {
-    throw new Error('Serverdan noto‘g‘ri javob olindi.');
-  }
-  if (!response.ok) {
-    const requestError = new Error(payload.error || 'So‘rov bajarilmadi.');
-    requestError.status = response.status;
-    throw requestError;
-  }
-  return payload;
+async function createDemoDatabase(existing = emptyDatabase()) {
+  const accounts = [
+    { id: id(), name: 'Administrator 1', email: 'admin@rul.uz', role: 'admin', password: 'Admin123!' },
+    { id: id(), name: 'Administrator 2', email: 'admin2@rul.uz', role: 'admin', password: 'Admin123!' },
+    { id: id(), name: 'Administrator 3', email: 'admin3@rul.uz', role: 'admin', password: 'Admin123!' },
+    { id: id(), name: 'Instruktor 1', email: 'instruktor@rul.uz', role: 'instructor', password: 'Instr123!' },
+    { id: id(), name: 'Instruktor 2', email: 'instruktor2@rul.uz', role: 'instructor', password: 'Instr123!' },
+    { id: id(), name: 'Instruktor 3', email: 'instruktor3@rul.uz', role: 'instructor', password: 'Instr123!' },
+    { id: id(), name: 'Instruktor 4', email: 'instruktor4@rul.uz', role: 'instructor', password: 'Instr123!' },
+    { id: id(), name: 'Instruktor 5', email: 'instruktor5@rul.uz', role: 'instructor', password: 'Instr123!' },
+    { id: id(), name: 'O‘quvchi 1', email: 'oquvchi@rul.uz', role: 'student', category: 'B', group: 'B-26', password: 'Oquvchi123!' },
+    { id: id(), name: 'O‘quvchi 2', email: 'oquvchi2@rul.uz', role: 'student', category: 'B', group: 'B-26', password: 'Oquvchi123!' },
+    { id: id(), name: 'O‘quvchi 3', email: 'oquvchi3@rul.uz', role: 'student', category: 'B', group: 'B-26', password: 'Oquvchi123!' }
+  ];
+  const users = await Promise.all(accounts.map(async account => {
+    const { password, ...user } = account;
+    await setPassword(user, password);
+    return user;
+  }));
+  const instructors = users.filter(user => user.role === 'instructor');
+  const cars = instructors.map((instructor, index) => ({
+    id: `demo-car-${index + 1}`,
+    name: ['Chevrolet Cobalt', 'Chevrolet Nexia 3', 'Chevrolet Gentra', 'Chevrolet Spark', 'Chevrolet Onix'][index],
+    plate: `01 A 10${index + 1} AA`,
+    instructorId: instructor.id
+  }));
+  const availability = instructors.flatMap((instructor, index) =>
+    [0, 1, 2, 3, 4].map(day => ({
+      id: `demo-availability-${index + 1}-${day}`,
+      instructorId: instructor.id,
+      day,
+      from: '08:00',
+      to: '17:00',
+      carId: cars[index].id
+    }))
+  );
+  return {
+    ...emptyDatabase(),
+    ...existing,
+    currentUser: null,
+    users,
+    cars: existing.cars.length ? existing.cars : cars,
+    availability: existing.availability.length ? existing.availability : availability
+  };
 }
 
 async function loadDatabase() {
-  const payload = await apiRequest('bootstrap');
-  return payload.database;
+  let stored;
+  try {
+    stored = localStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    throw new Error('Brauzer xotirasiga kirib bo‘lmadi. Ilovani HTTP orqali oching va brauzer xotirasiga ruxsat bering.');
+  }
+  if (!stored) return createDemoDatabase();
+  try {
+    const database = JSON.parse(stored);
+    if (!database || typeof database !== 'object'
+      || !['users', 'cars', 'availability', 'lessons', 'maintenance'].every(key => Array.isArray(database[key]))) {
+      throw new Error('Saqlangan ma’lumotlar tuzilmasi noto‘g‘ri.');
+    }
+    if (database.users.length === 0) return createDemoDatabase(database);
+    return { ...emptyDatabase(), ...database };
+  } catch (error) {
+    throw new Error(`Brauzerda saqlangan ma’lumotlarni o‘qib bo‘lmadi: ${error.message}`);
+  }
+}
+
+function toHex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPassword(password, salt) {
+  if (!crypto.subtle) throw new Error('Parolni himoyalash uchun zamonaviy brauzer va HTTPS yoki localhost kerak.');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({
+    name: 'PBKDF2',
+    salt: Uint8Array.from(salt.match(/.{2}/g), byte => parseInt(byte, 16)),
+    iterations: PASSWORD_ITERATIONS,
+    hash: 'SHA-256'
+  }, key, 256);
+  return toHex(new Uint8Array(bits));
+}
+
+async function setPassword(user, password) {
+  const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  user.passwordSalt = salt;
+  user.passwordHash = await hashPassword(password, salt);
 }
 
 async function saveDatabase() {
   try {
-    const payload = await apiRequest('commit', {
-      method: 'POST',
-      body: JSON.stringify({ database: db })
-    });
-    db = payload.database;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     return true;
   } catch (error) {
-    console.error('Neon ma’lumotlarini saqlashda xatolik:', error.message);
-    if (error.status === 401) {
-      db = emptyDatabase();
-      renderAuth('login');
-    } else {
-      try {
-        db = await loadDatabase();
-        if (currentUser()) renderDashboard(currentUser());
-      } catch (refreshError) {
-        console.error('Serverdagi ma’lumotlarni qayta yuklab bo‘lmadi:', refreshError.message);
-      }
-    }
-    notify(error.message || 'Neon bazasiga saqlashda xatolik yuz berdi.');
+    console.error('Brauzer xotirasiga saqlashda xatolik:', error.message);
+    notify('Ma’lumotlarni brauzerda saqlab bo‘lmadi. Xotira to‘lgan yoki bloklangan bo‘lishi mumkin.');
     return false;
   }
 }
@@ -239,7 +287,7 @@ function renderAuth(mode) {
           </div>
           <div class="form-actions"><button class="button" type="submit">${signup ? 'Ro‘yxatdan o‘tish' : 'Kirish'} <span aria-hidden="true">→</span></button></div>
           <p class="auth-switch">${signup ? 'Hisobingiz bormi?' : 'Hali hisobingiz yo‘qmi?'} <button class="text-button" type="button" data-auth-switch="${signup ? 'login' : 'signup'}">${signup ? 'Kirish' : 'Hisob yaratish'}</button></p>
-          <p class="form-note">Hisob va dars ma’lumotlari xavfsiz Neon bazasida saqlanadi.</p>
+          <p class="form-note">${db.users.length ? 'Hisob va dars ma’lumotlari faqat shu brauzerda saqlanadi.' : 'Birinchi yaratilgan hisob administrator bo‘ladi. Keyingi hisoblar o‘quvchi sifatida yaratiladi.'}</p>
         </form>
       </section>
     </div>`;
@@ -251,14 +299,32 @@ function renderAuth(mode) {
     const submitButton = event.currentTarget.querySelector('button[type="submit"]');
     submitButton.disabled = true;
     try {
-      await apiRequest(signup ? 'signup' : 'login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password, name: String(data.get('name') || '').trim() })
-      });
-      db = await loadDatabase();
+      if (signup) {
+        if (db.users.some(user => user.email.toLowerCase() === email)) throw new Error('Bu email allaqachon ro‘yxatdan o‘tgan.');
+        const role = db.users.length ? 'student' : 'admin';
+        const user = {
+          id: id(),
+          name: String(data.get('name') || '').trim(),
+          email,
+          role,
+          category: '',
+          group: ''
+        };
+        await setPassword(user, password);
+        db.users.push(user);
+        db.currentUser = { ...user };
+      } else {
+        const user = db.users.find(item => item.email.toLowerCase() === email);
+        if (!user || !user.passwordSalt || !user.passwordHash
+          || await hashPassword(password, user.passwordSalt) !== user.passwordHash) {
+          throw new Error('Email yoki parol noto‘g‘ri.');
+        }
+        db.currentUser = { ...user };
+      }
+      if (!await saveDatabase()) throw new Error('Hisobni brauzer xotirasiga saqlab bo‘lmadi.');
       activeView = 'overview';
       render();
-      if (signup) notify('Hisobingiz yaratildi. Xush kelibsiz!');
+      if (signup) notify(db.currentUser.role === 'admin' ? 'Administrator hisobi yaratildi.' : 'O‘quvchi hisobi yaratildi.');
       authSystemError = '';
     } catch (error) {
       notify(error.message || 'Kirishda xatolik yuz berdi.');
@@ -309,14 +375,9 @@ function renderDashboard(user) {
     renderDashboard(currentUser());
   }));
   document.querySelector('[data-logout]').addEventListener('click', async () => {
-    try {
-      await apiRequest('logout', { method: 'POST', body: JSON.stringify({}) });
-      db = emptyDatabase();
-      activeView = 'overview';
-      render();
-    } catch (error) {
-      notify(error.message || 'Tizimdan chiqishda xatolik yuz berdi.');
-    }
+    db.currentUser = null;
+    activeView = 'overview';
+    if (await saveDatabase()) render();
   });
   document.querySelector('[data-menu]').addEventListener('click', () => document.querySelector('#sidebar').classList.toggle('open'));
   bindViewEvents(user);
@@ -837,43 +898,62 @@ function bindViewEvents(user) {
     if (lesson.status === 'booked' && new Date(lesson.start) <= new Date()) lesson.status = 'completed';
     persistAndRender('Mashg‘ulot natijasi saqlandi.');
   }));
-  document.querySelectorAll('.student-edit').forEach(form => form.addEventListener('submit', event => {
+  document.querySelectorAll('.student-edit').forEach(form => form.addEventListener('submit', async event => {
     event.preventDefault();
     const student = db.users.find(item => item.id === form.dataset.student && item.role === 'student');
     if (!student) return notify('O‘quvchi topilmadi.');
     const data = new FormData(form);
     const email = String(data.get('email')).trim().toLowerCase();
     if (db.users.some(item => item.id !== student.id && String(item.email).toLowerCase() === email)) return notify('Bu email boshqa hisobda ishlatilgan.');
+    if (data.get('password')) {
+      try {
+        await setPassword(student, String(data.get('password')));
+      } catch (error) {
+        return notify(error.message || 'Parolni yangilab bo‘lmadi.');
+      }
+    }
     student.name = String(data.get('name')).trim();
     student.email = email;
     student.category = String(data.get('category') || '');
     student.group = String(data.get('group') || '').trim();
-    if (data.get('password')) student.password = String(data.get('password'));
+    if (db.currentUser.id === student.id) db.currentUser = { ...student };
     persistAndRender('O‘quvchi ma’lumotlari yangilandi.');
   }));
-  document.querySelector('#instructor-form')?.addEventListener('submit', event => {
+  document.querySelector('#instructor-form')?.addEventListener('submit', async event => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const email = String(data.get('email')).trim().toLowerCase();
     if (db.users.some(item => String(item.email).toLowerCase() === email)) return notify('Bu email boshqa hisobda ishlatilgan.');
     const instructor = {
       id: id(), name: String(data.get('name')).trim(), email,
-      password: String(data.get('password')), role: 'instructor', category: '', group: ''
+      role: 'instructor', category: '', group: ''
     };
+    try {
+      await setPassword(instructor, String(data.get('password')));
+    } catch (error) {
+      return notify(error.message || 'Instruktor parolini yaratib bo‘lmadi.');
+    }
     db.users.push(instructor);
     selectedInstructorId = instructor.id;
     persistAndRender('Instruktor hisobi yaratildi.');
   });
-  document.querySelectorAll('.instructor-edit').forEach(form => form.addEventListener('submit', event => {
+  document.querySelectorAll('.instructor-edit').forEach(form => form.addEventListener('submit', async event => {
     event.preventDefault();
     const instructor = db.users.find(item => item.id === form.dataset.instructor && item.role === 'instructor');
     if (!instructor) return notify('Instruktor topilmadi.');
     const data = new FormData(form);
     const email = String(data.get('email')).trim().toLowerCase();
     if (db.users.some(item => item.id !== instructor.id && String(item.email).toLowerCase() === email)) return notify('Bu email boshqa hisobda ishlatilgan.');
+    if (data.get('password')) {
+      try {
+        await setPassword(instructor, String(data.get('password')));
+      } catch (error) {
+        return notify(error.message || 'Parolni yangilab bo‘lmadi.');
+      }
+    }
     instructor.name = String(data.get('name')).trim();
     instructor.email = email;
-    if (data.get('password')) instructor.password = String(data.get('password'));
+    if (db.currentUser.id === instructor.id) db.currentUser = { ...instructor };
     persistAndRender('Instruktor ma’lumotlari yangilandi.');
   }));
   document.querySelectorAll('[data-delete-instructor]').forEach(button => button.addEventListener('click', () => {
@@ -966,13 +1046,14 @@ function bookSelectedSlot(user) {
 async function initialize() {
   try {
     db = await loadDatabase();
+    if (!await saveDatabase()) throw new Error('Boshlang‘ich ma’lumotlarni brauzer xotirasiga saqlab bo‘lmadi.');
     authSystemError = '';
     render();
   } catch (error) {
     db = emptyDatabase();
     renderAuth('login');
     if (error.status !== 401) {
-      authSystemError = error.message || 'Neon API bilan ulanib bo‘lmadi.';
+      authSystemError = error.message || 'Brauzerda saqlangan ma’lumotlarni yuklab bo‘lmadi.';
       renderAuth('login');
       console.error('Ilova ishga tushmadi:', error.message);
     }
